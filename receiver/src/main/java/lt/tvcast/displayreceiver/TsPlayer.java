@@ -29,6 +29,9 @@ final class TsPlayer {
 
     private MediaCodec video, audio;
     private AudioTrack track;
+    // H.264 parameter sets can arrive in a separate PES before the first IDR picture.
+    // Keep them until the decoder is created so MediaCodec always starts with valid CSD.
+    private byte[] avcSps, avcPps;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
     private boolean shown;
     private static final int LEVEL_OVERRIDE = 31;
@@ -165,12 +168,60 @@ final class TsPlayer {
 
     // ---- video ----
 
+    /** Returns the size of an Annex-B start code at offset, or zero when absent. */
+    private static int startCodeLength(byte[] data, int offset, int end) {
+        if (offset + 3 <= end && data[offset] == 0 && data[offset + 1] == 0) {
+            if (data[offset + 2] == 1) return 3;
+            if (offset + 4 <= end && data[offset + 2] == 0 && data[offset + 3] == 1) return 4;
+        }
+        return 0;
+    }
+
+    private static int findStartCode(byte[] data, int from, int end) {
+        for (int i = from; i + 3 <= end; i++) {
+            if (startCodeLength(data, i, end) != 0) return i;
+        }
+        return -1;
+    }
+
     private void videoFrame(byte[] d, int off, int len, long us) {
         try {
+            boolean idr = false;
+            if (!videoHevc) {
+                // Parse Annex-B NAL units. A decoder must receive SPS/PPS before ordinary
+                // pictures, and must begin on an IDR after a fresh RTSP session.
+                int end = off + len;
+                for (int k = off; k + 4 < end; ) {
+                    int prefix = startCodeLength(d, k, end);
+                    if (prefix == 0) { k++; continue; }
+                    int nal = k + prefix;
+                    int next = findStartCode(d, nal + 1, end);
+                    if (next < 0) next = end;
+                    int type = d[nal] & 0x1F;
+                    if (type == 7) avcSps = java.util.Arrays.copyOfRange(d, k, next);
+                    else if (type == 8) avcPps = java.util.Arrays.copyOfRange(d, k, next);
+                    else if (type == 5) idr = true;
+                    k = next;
+                }
+                if (video == null && (avcSps == null || avcPps == null || !idr)) {
+                    requestKeyframe();
+                    return;
+                }
+            }
             if (video == null) {
+                if (surface == null || !surface.isValid()) {
+                    log.note("video decoder not started: display surface is invalid");
+                    return;
+                }
                 String mime = videoHevc ? "video/hevc" : "video/avc";
                 video = MediaCodec.createDecoderByType(mime);
-                MediaFormat f = MediaFormat.createVideoFormat(mime, videoHevc ? 2560 : 1280, videoHevc ? 1440 : 720);
+                // H.264 baseline mode is 1080p. HEVC's advertised high mode is 2560x1440.
+                MediaFormat f = MediaFormat.createVideoFormat(mime, videoHevc ? 2560 : 1920, videoHevc ? 1440 : 1080);
+                if (!videoHevc) {
+                    f.setByteBuffer("csd-0", ByteBuffer.wrap(avcSps));
+                    f.setByteBuffer("csd-1", ByteBuffer.wrap(avcPps));
+                    log.note("H.264 SPS/PPS ready; starting decoder on first IDR at 1080p");
+                }
                 f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 f.setInteger(MediaFormat.KEY_PRIORITY, 0);
                 f.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 1 << 20);

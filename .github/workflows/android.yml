@@ -2,6 +2,8 @@ name: Android APK
 
 on:
   push:
+    branches: [ "main", "fix/blackscreen-v0.2.0" ]
+  pull_request:
     branches: [ "main" ]
   workflow_dispatch:
 
@@ -33,13 +35,27 @@ jobs:
       - name: Upload Wireless DeX 60 APK
         uses: actions/upload-artifact@v4
         with:
-          name: WirelessDeX60-debug
+          name: WirelessDeX60_BlackScreenFix_v0.2.0_MainAPK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload Miracast Receiver APK
         uses: actions/upload-artifact@v4
         with:
-          name: WirelessDeX60-Receiver-debug
+          name: WirelessDeX60_Receiver_v0.2.0
           path: receiver/build/outputs/apk/debug/receiver-debug.apk
+          if-no-files-found: error
+
+      - name: Create clearly named release package
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/WirelessDeX60_Main_v0.2.0.apk
+          cp receiver/build/outputs/apk/debug/receiver-debug.apk dist/WirelessDeX60_Receiver_v0.2.0.apk
+          zip -r dist/WirelessDeX60_BlackScreenFix_v0.2.0.zip app receiver .github README.md build.gradle.kts settings.gradle.kts gradle.properties -x '**/build/**' '**/.gradle/**'
+
+      - name: Upload named ZIP package
+        uses: actions/upload-artifact@v4
+        with:
+          name: WirelessDeX60_BlackScreenFix_v0.2.0_ZIP
+          path: dist/WirelessDeX60_BlackScreenFix_v0.2.0.zip
           if-no-files-found: error

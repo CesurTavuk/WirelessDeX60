@@ -523,10 +523,19 @@ public class MainActivity extends Activity {
                 RtspSink.Log logger = new RtspSink.Log() {
                     @Override public void note(String m) { MainActivity.this.note(m); }
                 };
-                for (int w = 0; w < 30 && surface == null; w++) {
+                // TextureView may become available after RTSP connects on slower tablets.
+                // Never configure MediaCodec with a null/invalid Surface: it would decode without
+                // displaying anything and look like a permanently black receiver.
+                for (int w = 0; w < 150 && (surface == null || !surface.isValid()); w++) {
                     try { Thread.sleep(100); } catch (InterruptedException e) { return; }
                 }
-                TsPlayer player = new TsPlayer(surface, logger, new Runnable() {
+                Surface target = surface;
+                if (target == null || !target.isValid()) {
+                    note("display surface was not ready after 15 seconds; ending this session instead of showing a black screen");
+                    try { s.close(); } catch (IOException ignored) { }
+                    return;
+                }
+                TsPlayer player = new TsPlayer(target, logger, new Runnable() {
                     @Override public void run() { setUiVisible(false); }
                 });
                 try { new RtspSink(s, logger, player).run(); }
