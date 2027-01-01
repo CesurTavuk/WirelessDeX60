@@ -270,6 +270,10 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 byte[] c0 = new byte[c0len];
                 byte[] c1 = new byte[c1len];
                 in.readFully(c0); in.readFully(c1);
+                byte[][] config = normalizeCodecConfig(c0, c1);
+                c0 = config[0];
+                c1 = config[1];
+                waitingForKeyFrame = true;
                 long deadline = System.currentTimeMillis() + 5000;
                 while (surface == null && System.currentTimeMillis() < deadline) Thread.sleep(50);
                 if (surface == null) throw new IOException("Görüntü yüzeyi 5 saniyede hazır olmadı");
@@ -343,35 +347,91 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         throw new IOException("Hiçbir H.264 decoder yapılandırılamadı: " + failures);
     }
 
-    private void queueFrame(byte[] bytes, long pts, int flags) throws Exception {
-        if (decoder == null) return;
-        try {
-            int index = decoder.dequeueInputBuffer(10000);
-            if (index >= 0) {
-                java.nio.ByteBuffer input = decoder.getInputBuffer(index);
-                if (input == null) {
-                    decoder.queueInputBuffer(index, 0, 0, pts, 0);
-                    return;
-                }
-                if (bytes.length > input.capacity()) {
-                    decoder.queueInputBuffer(index, 0, 0, pts, 0);
-                    throw new IOException("Video paketi decoder tamponundan büyük: " + bytes.length);
-                }
-                input.clear();
-                input.put(bytes);
-                // Encoder KEY_FRAME flag is not a valid decoder input flag. Send normal input flags.
-                decoder.queueInputBuffer(index, 0, bytes.length, pts, 0);
+    private volatile boolean waitingForKeyFrame = true;
+
+    // MediaCodec AVC csd normally uses Annex-B start codes. Some encoders instead expose
+    // an AVCDecoderConfigurationRecord (avcC); convert both forms to Annex-B SPS/PPS.
+    private byte[][] normalizeCodecConfig(byte[] csd0, byte[] csd1) throws IOException {
+        if (csd0.length > 0 && (csd0[0] & 0xFF) == 1 && csd0.length >= 7) {
+            int p = 5;
+            int spsCount = csd0[p++] & 0x1F;
+            java.io.ByteArrayOutputStream sps = new java.io.ByteArrayOutputStream();
+            java.io.ByteArrayOutputStream pps = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i < spsCount; i++) {
+                if (p + 2 > csd0.length) throw new IOException("Bozuk AVC SPS başlığı");
+                int n = ((csd0[p] & 0xFF) << 8) | (csd0[p + 1] & 0xFF); p += 2;
+                if (n <= 0 || p + n > csd0.length) throw new IOException("Bozuk AVC SPS verisi");
+                sps.write(new byte[]{0,0,0,1}); sps.write(csd0, p, n); p += n;
             }
-            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            int out;
-            while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
+            if (p >= csd0.length) throw new IOException("AVC PPS başlığı eksik");
+            int ppsCount = csd0[p++] & 0xFF;
+            for (int i = 0; i < ppsCount; i++) {
+                if (p + 2 > csd0.length) throw new IOException("Bozuk AVC PPS başlığı");
+                int n = ((csd0[p] & 0xFF) << 8) | (csd0[p + 1] & 0xFF); p += 2;
+                if (n <= 0 || p + n > csd0.length) throw new IOException("Bozuk AVC PPS verisi");
+                pps.write(new byte[]{0,0,0,1}); pps.write(csd0, p, n); p += n;
+            }
+            return new byte[][]{sps.toByteArray(), pps.toByteArray()};
+        }
+        return new byte[][]{ensureAnnexB(csd0), ensureAnnexB(csd1)};
+    }
+
+    private byte[] ensureAnnexB(byte[] data) throws IOException {
+        if (data == null || data.length == 0) return new byte[0];
+        boolean hasStart = data.length >= 3 && data[0] == 0 && data[1] == 0
+                && (data[2] == 1 || (data.length >= 4 && data[2] == 0 && data[3] == 1));
+        if (hasStart) return data;
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(data.length + 4);
+        out.write(new byte[]{0,0,0,1}); out.write(data);
+        return out.toByteArray();
+    }
+
+    private void drainDecoderOutput(long timeoutUs) {
+        if (decoder == null) return;
+        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        try {
+            int out = decoder.dequeueOutputBuffer(info, timeoutUs);
+            while (out >= 0) {
                 boolean hasImage = info.size > 0;
                 decoder.releaseOutputBuffer(out, true);
                 if (hasImage) {
                     renderedFrames++;
                     if (renderedFrames == 1) updateStatus("CANLI GÖRÜNTÜ GELDİ • ilk kare ekrana çizildi", 0xFF71D9C0);
                 }
+                out = decoder.dequeueOutputBuffer(info, 0);
             }
+            if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                updateStatus("Decoder görüntü formatı: " + decoder.getOutputFormat(), 0xFF71D9C0);
+            }
+        } catch (MediaCodec.CodecException e) {
+            updateStatus("Decoder çıkış hatası • " + e.getDiagnosticInfo() + " • kod=" + e.getErrorCode(), 0xFFFF8A8A);
+        }
+    }
+
+    private void queueFrame(byte[] bytes, long pts, int flags) throws Exception {
+        if (decoder == null || bytes.length == 0) return;
+        try {
+            // Do not feed inter frames until a key frame has initialized the decoder.
+            if (waitingForKeyFrame) {
+                if ((flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) == 0) return;
+                waitingForKeyFrame = false;
+                updateStatus("İlk H.264 ana kare alındı • çözülüyor…", 0xFF71D9C0);
+            }
+
+            int index = decoder.dequeueInputBuffer(10000);
+            if (index < 0) {
+                drainDecoderOutput(10000);
+                index = decoder.dequeueInputBuffer(10000);
+            }
+            if (index < 0) throw new IOException("Decoder giriş tamponu 20 ms içinde hazır olmadı");
+            java.nio.ByteBuffer input = decoder.getInputBuffer(index);
+            if (input == null) throw new IOException("Decoder giriş tamponu alınamadı");
+            if (bytes.length > input.capacity()) throw new IOException("Video paketi decoder tamponundan büyük: " + bytes.length);
+            input.clear();
+            input.put(bytes);
+            // KEY_FRAME is encoder metadata, not a decoder input flag.
+            decoder.queueInputBuffer(index, 0, bytes.length, pts, 0);
+            drainDecoderOutput(10000);
         } catch (MediaCodec.CodecException e) {
             String detail = "CodecException • " + e.getDiagnosticInfo()
                     + " • kod=" + e.getErrorCode()
