@@ -257,7 +257,16 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 if (c1len > 0) f.setByteBuffer("csd-1", java.nio.ByteBuffer.wrap(c1));
                 if (android.os.Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
                 decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-                decoder.configure(f, surface, null, 0);
+                updateStatus("H.264 decoder: " + decoder.getName() + " • yapılandırılıyor", 0xFF71D9C0);
+                try {
+                    decoder.configure(f, surface, null, 0);
+                } catch (MediaCodec.CodecException first) {
+                    if (android.os.Build.VERSION.SDK_INT >= 30 && f.containsKey(MediaFormat.KEY_LOW_LATENCY)) {
+                        f.setInteger(MediaFormat.KEY_LOW_LATENCY, 0);
+                        updateStatus("Düşük gecikme modu desteklenmedi • standart mod deneniyor", 0xFFFFC266);
+                        decoder.configure(f, surface, null, 0);
+                    } else { throw first; }
+                }
                 decoder.start();
                 configured = true;
                 updateStatus("Decoder hazır • ilk görüntü paketi bekleniyor", 0xFF71D9C0);
@@ -276,23 +285,38 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         if (running.get()) updateStatus("Telefon bağlantısı kesildi • tekrar bağlanması bekleniyor", 0xFFFFC266);
     }
 
-    private void queueFrame(byte[] bytes, long pts, int flags) {
+    private void queueFrame(byte[] bytes, long pts, int flags) throws Exception {
         if (decoder == null) return;
         try {
             int index = decoder.dequeueInputBuffer(10000);
             if (index >= 0) {
                 java.nio.ByteBuffer input = decoder.getInputBuffer(index);
-                if (input == null) { decoder.queueInputBuffer(index, 0, 0, pts, 0); return; }
-                if (bytes.length > input.capacity()) { decoder.queueInputBuffer(index, 0, 0, pts, 0); throw new IOException("Video paketi decoder tamponundan büyük: " + bytes.length); }
+                if (input == null) {
+                    decoder.queueInputBuffer(index, 0, 0, pts, 0);
+                    return;
+                }
+                if (bytes.length > input.capacity()) {
+                    decoder.queueInputBuffer(index, 0, 0, pts, 0);
+                    throw new IOException("Video paketi decoder tamponundan büyük: " + bytes.length);
+                }
                 input.clear();
                 input.put(bytes);
-                decoder.queueInputBuffer(index, 0, bytes.length, pts, flags);
+                // Encoder KEY_FRAME flag is not a valid decoder input flag. Send normal input flags.
+                decoder.queueInputBuffer(index, 0, bytes.length, pts, 0);
             }
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int out;
             while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) decoder.releaseOutputBuffer(out, true);
+        } catch (MediaCodec.CodecException e) {
+            String detail = "CodecException • " + e.getDiagnosticInfo()
+                    + " • kod=" + e.getErrorCode()
+                    + " • kurtarılabilir=" + e.isRecoverable()
+                    + " • geçici=" + e.isTransient();
+            updateStatus(detail, 0xFFFF8A8A);
+            throw e;
         } catch (Exception e) {
-            updateStatus("GÖRÜNTÜ ÇÖZME HATASI • " + e.getClass().getSimpleName() + "\\n" + (e.getMessage() == null ? "Ayrıntı yok" : e.getMessage()), 0xFFFF8A8A);
+            updateStatus("GÖRÜNTÜ ÇÖZME HATASI • " + e.getClass().getSimpleName() + ": " + (e.getMessage() == null ? "Ayrıntı yok" : e.getMessage()), 0xFFFF8A8A);
+            throw e;
         }
     }
 
