@@ -1,7 +1,6 @@
 package com.cesurtavuk.wirelessdex60
 
 import android.app.*
-import android.app.Activity
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -15,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import java.io.DataOutputStream
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -30,9 +30,14 @@ class ScreenStreamService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun report(message: String) {
+        getSharedPreferences("rx_stream", MODE_PRIVATE).edit().putString("status", message).apply()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createNotification()
         if (running.compareAndSet(false, true)) {
+            report("Ekran yakalama hazırlanıyor…")
             Thread({ stream(intent) { stopSelf() } }, "rx-screen-stream").start()
         }
         return START_NOT_STICKY
@@ -46,7 +51,7 @@ class ScreenStreamService : Service() {
         }
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("RX ekran aktarımı")
-            .setContentText("Ekran görüntüsü alınıyor ve aktarılıyor")
+            .setContentText("Ekran görüntüsü aktarılıyor")
             .setSmallIcon(android.R.drawable.presence_video_online)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(9, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -55,12 +60,21 @@ class ScreenStreamService : Service() {
 
     private fun stream(intent: Intent?, done: () -> Unit) {
         try {
-            val host = intent?.getStringExtra("host") ?: return
-            val resultCode = intent.getIntExtra("resultCode", Activity.RESULT_CANCELED)
+            val host = intent?.getStringExtra("host")?.trim().orEmpty()
+            require(host.isNotBlank()) { "Tablet IP adresi boş." }
+            val resultCode = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
             @Suppress("DEPRECATION")
-            val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra("projectionData", Intent::class.java)
-                       else intent.getParcelableExtra("projectionData") as? Intent
-            if (data == null || resultCode != Activity.RESULT_OK) return
+            val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("projectionData", Intent::class.java)
+                       else @Suppress("DEPRECATION") (intent?.getParcelableExtra("projectionData") as? Intent)
+            require(data != null && resultCode == Activity.RESULT_OK) { "Ekran yakalama izni alınamadı." }
+            report("Tablet bağlantısı deneniyor: $host:5000")
+            socket = Socket()
+            socket!!.tcpNoDelay = true
+            socket!!.connect(InetSocketAddress(host, 5000), 7000)
+            socket!!.sendBufferSize = 2 * 1024 * 1024
+            output = DataOutputStream(socket!!.getOutputStream())
+            report("Tablet bağlandı. Görüntü kodlayıcı hazırlanıyor…")
+
             val manager = getSystemService(MediaProjectionManager::class.java)
             projection = manager.getMediaProjection(resultCode, data)
             projection!!.registerCallback(object : MediaProjection.Callback() {}, Handler(Looper.getMainLooper()))
@@ -78,9 +92,8 @@ class ScreenStreamService : Service() {
             display = projection!!.createVirtualDisplay("RX-Capture", width, height, resources.displayMetrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, inputSurface, null, null)
 
-            socket = Socket(host, 5000).apply { tcpNoDelay = true; sendBufferSize = 2 * 1024 * 1024 }
-            output = DataOutputStream(socket!!.getOutputStream())
             val info = MediaCodec.BufferInfo()
+            report("Bağlandı • 720p 60 FPS aktarım başladı")
             while (running.get()) {
                 val index = codec!!.dequeueOutputBuffer(info, 10_000)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -106,7 +119,15 @@ class ScreenStreamService : Service() {
                     codec!!.releaseOutputBuffer(index, false)
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val detail = when (e) {
+                is java.net.ConnectException -> "Bağlantı reddedildi. Tablet RX sunucusu/port 5000 erişilebilir değil."
+                is java.net.SocketTimeoutException -> "Bağlantı zaman aşımına uğradı. Aynı Wi-Fi ağında olduklarını kontrol et."
+                is java.net.UnknownHostException -> "IP adresi çözümlenemedi: ${e.message}"
+                is java.net.NoRouteToHostException -> "Tablete ağ yolu bulunamadı. Wi-Fi/VPN/erişim yalıtımını kontrol et."
+                else -> "${e.javaClass.simpleName}: ${e.message ?: "Ayrıntı yok"}"
+            }
+            report("BAĞLANTI HATASI • $detail")
         } finally {
             try { output?.close() } catch (_: Exception) {}
             try { socket?.close() } catch (_: Exception) {}
