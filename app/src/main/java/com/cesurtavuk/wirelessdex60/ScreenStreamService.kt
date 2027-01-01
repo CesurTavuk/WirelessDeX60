@@ -25,8 +25,9 @@ class ScreenStreamService : Service() {
     private var display: VirtualDisplay? = null
     private var socket: Socket? = null
     private var output: DataOutputStream? = null
-    private val width = 1280
-    private val height = 720
+    private var width = 1920
+    private var height = 1080
+    private var fps = 60
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +62,9 @@ class ScreenStreamService : Service() {
     private fun stream(intent: Intent?, done: () -> Unit) {
         try {
             val host = intent?.getStringExtra("host")?.trim().orEmpty()
+            width = intent?.getIntExtra("width", 1920) ?: 1920
+            height = intent?.getIntExtra("height", 1080) ?: 1080
+            fps = intent?.getIntExtra("fps", 60) ?: 60
             require(host.isNotBlank()) { "Tablet IP adresi boş." }
             val resultCode = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
             @Suppress("DEPRECATION")
@@ -80,9 +84,9 @@ class ScreenStreamService : Service() {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, 5_000_000)
-                setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-                if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                // Avoid forcing optional low-latency encoder parameters on devices that reject them.
             }
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             codec!!.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -92,7 +96,7 @@ class ScreenStreamService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, inputSurface, null, null)
 
             val info = MediaCodec.BufferInfo()
-            report("Bağlandı • 720p 60 FPS aktarım başladı")
+            report("Bağlandı • ${width}p ${fps} FPS aktarım başladı")
             while (running.get()) {
                 val index = codec!!.dequeueOutputBuffer(info, 10_000)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
