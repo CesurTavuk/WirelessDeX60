@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "WirelessDeX60"
-include(":app")
+include(":app", ":receiver")
