@@ -153,6 +153,25 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         video = new SurfaceView(this);
         video.setBackground(shape(0xFF050A12, 14, 0xFF263B58));
         video.getHolder().addCallback(this);
+        final boolean[] fullscreen = new boolean[] { false };
+        video.setOnClickListener(v -> {
+            fullscreen[0] = !fullscreen[0];
+            int visibility = fullscreen[0] ? View.GONE : View.VISIBLE;
+            header.setVisibility(visibility);
+            statusCard.setVisibility(visibility);
+            ipCard.setVisibility(visibility);
+            videoHeader.setVisibility(visibility);
+            actions.setVisibility(visibility);
+            footer.setVisibility(visibility);
+            root.setPadding(fullscreen[0] ? 0 : dp(20), fullscreen[0] ? 0 : dp(18),
+                    fullscreen[0] ? 0 : dp(20), fullscreen[0] ? 0 : dp(16));
+            getWindow().getDecorView().setSystemUiVisibility(fullscreen[0]
+                    ? (View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
+                    : 0);
+            Toast.makeText(this, fullscreen[0] ? "Tam ekran • çıkmak için görüntüye dokun" : "Normal görünüm", Toast.LENGTH_SHORT).show();
+        });
         LinearLayout.LayoutParams videoParams = new LinearLayout.LayoutParams(-1, 0, 1);
         videoParams.topMargin = dp(7);
         videoParams.bottomMargin = dp(12);
