@@ -1,18 +1,24 @@
 package lt.tvcast.displayreceiver;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.graphics.Color;
+import android.widget.Toast;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.Inet4Address;
@@ -25,43 +31,150 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class NetworkReceiverActivity extends Activity implements SurfaceHolder.Callback {
     private static final int PORT = 5000;
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private TextView status;
+    private TextView status, ipText, statusDot;
+    private Button startButton, stopButton;
     private SurfaceView video;
     private MediaCodec decoder;
     private Surface surface;
     private Thread serverThread;
     private volatile ServerSocket activeServer;
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
-        getWindow().setFlags(1024, 1024);
+    private int dp(float value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    private GradientDrawable shape(int color, int radius, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        if (strokeColor != 0) d.setStroke(dp(1), strokeColor);
+        return d;
+    }
+
+    private TextView label(String value, float size, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams lp(int width, int height) {
+        return new LinearLayout.LayoutParams(width < 0 ? width : dp(width), height < 0 ? height : dp(height));
+    }
+
+    @Override public void onCreate(Bundle stateBundle) {
+        super.onCreate(stateBundle);
+        getWindow().setStatusBarColor(Color.rgb(9, 15, 29));
+        getWindow().setNavigationBarColor(Color.rgb(9, 15, 29));
+        getWindow().getDecorView().setSystemUiVisibility(0);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(8, 13, 25));
-        root.setPadding(18, 18, 18, 18);
-        TextView title = new TextView(this);
-        title.setText("RX • NETWORK RECEIVER");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(22);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
-        status = new TextView(this);
-        status.setTextColor(0xFF8DE6CF);
-        status.setTextSize(14);
-        status.setGravity(Gravity.CENTER);
-        status.setText("Alıcı hazır değil");
-        root.addView(status);
+        root.setPadding(dp(20), dp(18), dp(20), dp(16));
+        root.setBackgroundColor(Color.rgb(9, 15, 29));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(LinearLayout.VERTICAL);
+        TextView brand = label("WIRELESS DEX 60", 12, 0xFF6FA8FF, true);
+        TextView title = label("RX Alıcı", 30, Color.WHITE, true);
+        TextView subtitle = label("Telefon ekranını bu tablette görüntüle", 13, 0xFF9EACC4, false);
+        header.addView(brand);
+        header.addView(title, lp(-1, -2));
+        header.addView(subtitle, lp(-1, -2));
+        root.addView(header, lp(-1, -2));
+
+        LinearLayout statusCard = new LinearLayout(this);
+        statusCard.setGravity(Gravity.CENTER_VERTICAL);
+        statusCard.setPadding(dp(14), dp(12), dp(14), dp(12));
+        statusCard.setBackground(shape(0xFF14243A, 16, 0xFF263B58));
+        statusCard.setOrientation(LinearLayout.HORIZONTAL);
+        statusDot = label("●", 16, 0xFFFFC266, true);
+        status = label("Hazır • Alıcı henüz başlatılmadı", 13, 0xFFE6EDF8, true);
+        statusCard.addView(statusDot, lp(25, -2));
+        statusCard.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams statusParams = lp(-1, -2);
+        statusParams.topMargin = dp(18);
+        root.addView(statusCard, statusParams);
+
+        LinearLayout ipCard = new LinearLayout(this);
+        ipCard.setOrientation(LinearLayout.VERTICAL);
+        ipCard.setPadding(dp(15), dp(13), dp(15), dp(13));
+        ipCard.setBackground(shape(0xFF111D30, 16, 0xFF263B58));
+        TextView ipCaption = label("TABLET BAĞLANTI ADRESİ", 10, 0xFF8FA5C4, true);
+        ipCard.addView(ipCaption);
+        ipText = label(localAddresses(), 19, Color.WHITE, true);
+        ipText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        LinearLayout.LayoutParams ipParams = lp(-1, -2);
+        ipParams.topMargin = dp(5);
+        ipCard.addView(ipText, ipParams);
+        TextView port = label("TCP PORT  •  " + PORT, 11, 0xFF71D9C0, true);
+        LinearLayout.LayoutParams portParams = lp(-1, -2);
+        portParams.topMargin = dp(5);
+        ipCard.addView(port, portParams);
+
+        Button copy = new Button(this);
+        copy.setText("IP ADRESİNİ KOPYALA");
+        copy.setTextSize(11);
+        copy.setOnClickListener(v -> {
+            String address = localAddresses();
+            if (!address.contains(".")) {
+                Toast.makeText(this, "Önce Wi-Fi bağlantısını kontrol et", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String first = address.split("\\s*/\\s*")[0];
+            ClipboardManager clipboard = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Tablet IP", first));
+            Toast.makeText(this, "IP kopyalandı: " + first, Toast.LENGTH_SHORT).show();
+        });
+        LinearLayout.LayoutParams copyParams = lp(-1, 42);
+        copyParams.topMargin = dp(8);
+        ipCard.addView(copy, copyParams);
+        LinearLayout.LayoutParams ipCardParams = lp(-1, -2);
+        ipCardParams.topMargin = dp(12);
+        root.addView(ipCard, ipCardParams);
+
+        LinearLayout videoHeader = new LinearLayout(this);
+        videoHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView videoTitle = label("CANLI GÖRÜNTÜ", 12, 0xFFB9C8DD, true);
+        TextView videoHint = label("H.264", 10, 0xFF71D9C0, true);
+        videoHeader.addView(videoTitle, new LinearLayout.LayoutParams(0, -2, 1));
+        videoHeader.addView(videoHint);
+        LinearLayout.LayoutParams vhParams = lp(-1, -2);
+        vhParams.topMargin = dp(15);
+        root.addView(videoHeader, vhParams);
+
         video = new SurfaceView(this);
+        video.setBackground(shape(0xFF050A12, 14, 0xFF263B58));
         video.getHolder().addCallback(this);
-        root.addView(video, new LinearLayout.LayoutParams(-1, 0, 1));
-        Button start = new Button(this);
-        start.setText("ALICIYI BAŞLAT");
-        start.setOnClickListener(v -> startServer());
-        root.addView(start);
-        Button stop = new Button(this);
-        stop.setText("DURDUR");
-        stop.setOnClickListener(v -> stopServer());
-        root.addView(stop);
+        LinearLayout.LayoutParams videoParams = new LinearLayout.LayoutParams(-1, 0, 1);
+        videoParams.topMargin = dp(7);
+        videoParams.bottomMargin = dp(12);
+        root.addView(video, videoParams);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+        startButton = new Button(this);
+        startButton.setText("ALICIYI BAŞLAT");
+        startButton.setTextSize(12);
+        startButton.setOnClickListener(v -> startServer());
+        stopButton = new Button(this);
+        stopButton.setText("DURDUR");
+        stopButton.setTextSize(12);
+        stopButton.setEnabled(false);
+        stopButton.setOnClickListener(v -> stopServer());
+        actions.addView(startButton, new LinearLayout.LayoutParams(0, dp(52), 1));
+        LinearLayout.LayoutParams stopParams = new LinearLayout.LayoutParams(0, dp(52), 1);
+        stopParams.leftMargin = dp(9);
+        actions.addView(stopButton, stopParams);
+        root.addView(actions, lp(-1, 52));
+
+        TextView footer = label("Telefon ve tablet aynı Wi-Fi ağında olmalı. Telefona yukarıdaki IP adresini gir.", 11, 0xFF8495AE, false);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footerParams = lp(-1, -2);
+        footerParams.topMargin = dp(9);
+        root.addView(footer, footerParams);
         setContentView(root);
     }
 
@@ -76,35 +189,41 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 while (addresses.hasMoreElements()) {
                     java.net.InetAddress a = addresses.nextElement();
                     if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
-                        if (result.length() > 0) result.append("  /  ");
+                        if (result.length() > 0) result.append(" / ");
                         result.append(a.getHostAddress());
                     }
                 }
             }
         } catch (Exception ignored) { }
-        return result.length() == 0 ? "IP bulunamadı" : result.toString();
+        return result.length() == 0 ? "Wi-Fi IP bulunamadı" : result.toString();
     }
 
     private void startServer() {
         if (!running.compareAndSet(false, true)) return;
-        status.setText("Dinleniyor • " + localAddresses() + " • TCP " + PORT);
+        ipText.setText(localAddresses());
+        setStatus("Başlatılıyor…", 0xFFFFC266);
+        startButton.setEnabled(false);
+        stopButton.setEnabled(true);
         serverThread = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
-                activeServer = server;
                 server.setReuseAddress(true);
+                activeServer = server;
+                updateStatus("Bağlantı bekleniyor • TCP " + PORT, 0xFF71D9C0);
                 while (running.get()) {
                     try (Socket client = server.accept()) {
                         client.setTcpNoDelay(true);
+                        updateStatus("Telefon bağlandı • görüntü bekleniyor", 0xFF71D9C0);
                         runSession(client);
                     } catch (Exception e) {
-                        if (running.get()) updateStatus("Bağlantı hatası: " + e.getMessage());
+                        if (running.get()) updateStatus("Bağlantı hatası: " + e.getMessage(), 0xFFFF8A8A);
                     }
                 }
             } catch (IOException e) {
-                updateStatus("Sunucu açılamadı: " + e.getMessage());
+                updateStatus("Sunucu açılamadı: " + e.getMessage(), 0xFFFF8A8A);
             } finally {
                 activeServer = null;
                 running.set(false);
+                runOnUiThread(() -> { startButton.setEnabled(true); stopButton.setEnabled(false); });
             }
         }, "rx-network-server");
         serverThread.start();
@@ -121,13 +240,12 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 int height = in.readInt();
                 int c0len = in.readInt();
                 int c1len = in.readInt();
-                if (width < 1 || height < 1 || width > 3840 || height > 2160 ||
-                    c0len < 0 || c0len > 65536 || c1len < 0 || c1len > 65536) throw new IOException("Geçersiz video başlığı");
+                if (width < 1 || height < 1 || width > 3840 || height > 2160 || c0len < 0 || c0len > 65536 || c1len < 0 || c1len > 65536) throw new IOException("Geçersiz video başlığı");
                 byte[] c0 = new byte[c0len];
                 byte[] c1 = new byte[c1len];
                 in.readFully(c0); in.readFully(c1);
-                long surfaceDeadline = System.currentTimeMillis() + 5000;
-                while (surface == null && System.currentTimeMillis() < surfaceDeadline) Thread.sleep(50);
+                long deadline = System.currentTimeMillis() + 5000;
+                while (surface == null && System.currentTimeMillis() < deadline) Thread.sleep(50);
                 if (surface == null) throw new IOException("Görüntü yüzeyi hazır değil");
                 releaseDecoder();
                 MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
@@ -138,7 +256,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 decoder.configure(f, surface, null, 0);
                 decoder.start();
                 configured = true;
-                updateStatus("Bağlandı • " + width + "×" + height);
+                updateStatus("Canlı görüntü • " + width + " × " + height, 0xFF71D9C0);
             } else if (type == 1) {
                 long pts = in.readLong();
                 int flags = in.readInt();
@@ -147,12 +265,10 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 byte[] frame = new byte[size];
                 in.readFully(frame);
                 queueFrame(frame, pts, flags);
-            } else {
-                throw new IOException("Bilinmeyen paket");
-            }
+            } else throw new IOException("Bilinmeyen paket");
         }
         releaseDecoder();
-        updateStatus("Bağlantı sona erdi • " + localAddresses());
+        if (running.get()) updateStatus("Telefon bağlantısı kesildi • tekrar bağlanması bekleniyor", 0xFFFFC266);
     }
 
     private void queueFrame(byte[] bytes, long pts, int flags) {
@@ -161,8 +277,8 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             int index = decoder.dequeueInputBuffer(10000);
             if (index >= 0) {
                 java.nio.ByteBuffer input = decoder.getInputBuffer(index);
+                if (input == null || bytes.length > input.capacity()) return;
                 input.clear();
-                if (bytes.length > input.capacity()) return;
                 input.put(bytes);
                 decoder.queueInputBuffer(index, 0, bytes.length, pts, flags);
             }
@@ -170,7 +286,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             int out;
             while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) decoder.releaseOutputBuffer(out, true);
         } catch (Exception e) {
-            updateStatus("Çözme hatası: " + e.getMessage());
+            updateStatus("Görüntü çözme hatası: " + e.getMessage(), 0xFFFF8A8A);
         }
     }
 
@@ -179,8 +295,25 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         decoder = null;
     }
 
-    private void updateStatus(String value) { runOnUiThread(() -> status.setText(value)); }
-    private void stopServer() { running.set(false); try { if (activeServer != null) activeServer.close(); } catch (Exception ignored) { } try { if (serverThread != null) serverThread.interrupt(); } catch (Exception ignored) { } releaseDecoder(); updateStatus("Durduruldu"); }
+    private void setStatus(String value, int color) {
+        status.setText(value);
+        statusDot.setTextColor(color);
+    }
+
+    private void updateStatus(String value, int color) {
+        runOnUiThread(() -> setStatus(value, color));
+    }
+
+    private void stopServer() {
+        running.set(false);
+        try { if (activeServer != null) activeServer.close(); } catch (Exception ignored) { }
+        try { if (serverThread != null) serverThread.interrupt(); } catch (Exception ignored) { }
+        releaseDecoder();
+        if (status != null) setStatus("Durduruldu", 0xFFFFC266);
+        if (startButton != null) startButton.setEnabled(true);
+        if (stopButton != null) stopButton.setEnabled(false);
+    }
+
     @Override public void surfaceCreated(SurfaceHolder holder) { surface = holder.getSurface(); }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { surface = null; releaseDecoder(); }
