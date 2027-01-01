@@ -217,7 +217,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                         updateStatus("Telefon bağlandı • veri başlığı bekleniyor", 0xFF71D9C0);
                         runSession(client);
                     } catch (Exception e) {
-                        if (running.get()) updateStatus("RX HATASI • " + e.getClass().getSimpleName() + "\\n" + (e.getMessage() == null ? "Ayrıntı yok" : e.getMessage()), 0xFFFF8A8A);
+                        if (running.get()) updateStatus("RX HATASI • " + describeError(e), 0xFFFF8A8A);
                     }
                 }
             } catch (IOException e) {
@@ -243,7 +243,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 int c0len = in.readInt();
                 int c1len = in.readInt();
                 if (width < 1 || height < 1 || width > 3840 || height > 2160 || c0len < 0 || c0len > 65536 || c1len < 0 || c1len > 65536) throw new IOException("Geçersiz video başlığı");
-                updateStatus("Video başlığı alındı • " + width + "×" + height + "\\nKodlayıcı bilgisi okunuyor…", 0xFF71D9C0);
+                updateStatus("Video başlığı alındı • " + width + "×" + height + "\nKodlayıcı bilgisi okunuyor…", 0xFF71D9C0);
                 byte[] c0 = new byte[c0len];
                 byte[] c1 = new byte[c1len];
                 in.readFully(c0); in.readFully(c1);
@@ -319,6 +319,24 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             throw e;
         }
     }
+
+    private String describeError(Throwable error) {
+        StringBuilder detail = new StringBuilder(error.getClass().getSimpleName());
+        String message = error.getMessage();
+        if (message != null && !message.trim().isEmpty()) detail.append(": ").append(message);
+        if (error instanceof MediaCodec.CodecException) {
+            MediaCodec.CodecException codec = (MediaCodec.CodecException) error;
+            if (android.os.Build.VERSION.SDK_INT >= diagnosticApi()) {
+                detail.append("\nTanılama: ").append(codec.getDiagnosticInfo());
+                detail.append("\nKod: ").append(codec.getErrorCode());
+                detail.append(" • kurtarılabilir: ").append(codec.isRecoverable());
+                detail.append(" • geçici: ").append(codec.isTransient());
+            }
+        }
+        return detail.toString();
+    }
+
+    private int diagnosticApi() { return 21; }
 
     private void releaseDecoder() {
         try { if (decoder != null) { decoder.stop(); decoder.release(); } } catch (Exception ignored) { }
