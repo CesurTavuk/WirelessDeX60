@@ -2,7 +2,7 @@ name: Android APK
 
 on:
   push:
-    branches: [ "main", "feature/rx-dual-link-streaming" ]
+    branches: [ "main", "feature/rx-dual-link-streaming", "fix/black-screen-h264-rx" ]
   workflow_dispatch:
 
 permissions:
