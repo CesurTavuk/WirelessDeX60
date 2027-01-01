@@ -1,6 +1,7 @@
 package com.cesurtavuk.wirelessdex60
 
 import android.app.*
+import android.app.Activity
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -30,7 +31,7 @@ class ScreenStreamService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createNotification()
         if (running.compareAndSet(false, true)) {
-            Thread { stream(intent) { stopSelf() } , "rx-screen-stream" }.start()
+            Thread({ stream(intent) { stopSelf() } }, "rx-screen-stream").start()
         }
         return START_NOT_STICKY
     }
@@ -90,7 +91,7 @@ class ScreenStreamService : Service() {
                     }
                 } else if (index >= 0) {
                     val buffer = codec!!.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0) {
+                    if (buffer != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                         val bytes = ByteArray(info.size)
                         buffer.position(info.offset); buffer.limit(info.offset + info.size); buffer.get(bytes)
                         synchronized(output!!) {
