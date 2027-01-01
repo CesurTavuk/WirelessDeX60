@@ -9,6 +9,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaCodec;
 import android.media.MediaFormat;
+import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.Surface;
@@ -255,18 +257,8 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
                 if (c0len > 0) f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(c0));
                 if (c1len > 0) f.setByteBuffer("csd-1", java.nio.ByteBuffer.wrap(c1));
-                if (android.os.Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
-                decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
-                updateStatus("H.264 decoder: " + decoder.getName() + " • yapılandırılıyor", 0xFF71D9C0);
-                try {
-                    decoder.configure(f, surface, null, 0);
-                } catch (MediaCodec.CodecException first) {
-                    if (android.os.Build.VERSION.SDK_INT >= 30 && f.containsKey(MediaFormat.KEY_LOW_LATENCY)) {
-                        f.setInteger(MediaFormat.KEY_LOW_LATENCY, 0);
-                        updateStatus("Düşük gecikme modu desteklenmedi • standart mod deneniyor", 0xFFFFC266);
-                        decoder.configure(f, surface, null, 0);
-                    } else { throw first; }
-                }
+                // Do not force KEY_LOW_LATENCY: some device decoders reject this optional parameter.
+                configureDecoderWithFallback(f, surface);
                 decoder.start();
                 configured = true;
                 updateStatus("Decoder hazır • ilk görüntü paketi bekleniyor", 0xFF71D9C0);
@@ -283,6 +275,46 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         }
         releaseDecoder();
         if (running.get()) updateStatus("Telefon bağlantısı kesildi • tekrar bağlanması bekleniyor", 0xFFFFC266);
+    }
+
+    private void configureDecoderWithFallback(MediaFormat format, Surface target) throws Exception {
+        StringBuilder failures = new StringBuilder();
+        MediaCodecInfo[] infos = new MediaCodecList(MediaCodecList.ALL_CODECS).getCodecInfos();
+        for (MediaCodecInfo info : infos) {
+            if (info.isEncoder()) continue;
+            boolean supportsAvc = false;
+            for (String type : info.getSupportedTypes()) {
+                if (MediaFormat.MIMETYPE_VIDEO_AVC.equalsIgnoreCase(type)) {
+                    supportsAvc = true;
+                    break;
+                }
+            }
+            if (!supportsAvc) continue;
+
+            MediaCodec candidate = null;
+            try {
+                updateStatus("H.264 decoder deneniyor: " + info.getName(), 0xFF71D9C0);
+                candidate = MediaCodec.createByCodecName(info.getName());
+                candidate.configure(format, target, null, 0);
+                decoder = candidate;
+                updateStatus("Decoder seçildi: " + info.getName(), 0xFF71D9C0);
+                return;
+            } catch (Exception e) {
+                if (failures.length() > 0) failures.append(" | ");
+                failures.append(info.getName()).append(": ").append(e.getClass().getSimpleName());
+                if (e instanceof MediaCodec.CodecException) {
+                    MediaCodec.CodecException ce = (MediaCodec.CodecException)e;
+                    failures.append(" ").append(ce.getDiagnosticInfo())
+                            .append(" (").append(ce.getErrorCode()).append(")");
+                } else if (e.getMessage() != null) {
+                    failures.append(" ").append(e.getMessage());
+                }
+                if (candidate != null) {
+                    try { candidate.release(); } catch (Exception ignored) { }
+                }
+            }
+        }
+        throw new IOException("Hiçbir H.264 decoder yapılandırılamadı: " + failures);
     }
 
     private void queueFrame(byte[] bytes, long pts, int flags) throws Exception {
