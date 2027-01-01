@@ -40,6 +40,8 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
     private Surface surface;
     private Thread serverThread;
     private volatile ServerSocket activeServer;
+    private volatile long receivedPackets = 0;
+    private volatile long renderedFrames = 0;
 
     private int dp(float value) { return (int)(value * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -261,8 +263,9 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 configureDecoderWithFallback(f, surface);
                 decoder.start();
                 configured = true;
-                updateStatus("Decoder hazır • ilk görüntü paketi bekleniyor", 0xFF71D9C0);
-                updateStatus("Canlı görüntü • " + width + " × " + height, 0xFF71D9C0);
+                receivedPackets = 0;
+                renderedFrames = 0;
+                updateStatus("Decoder hazır • ilk kare bekleniyor (" + width + " × " + height + ")", 0xFF71D9C0);
             } else if (type == 1) {
                 long pts = in.readLong();
                 int flags = in.readInt();
@@ -270,7 +273,11 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 if (!configured || size < 0 || size > 4 * 1024 * 1024) throw new IOException("Geçersiz video paketi");
                 byte[] frame = new byte[size];
                 in.readFully(frame);
+                receivedPackets++;
                 queueFrame(frame, pts, flags);
+                if (receivedPackets == 1 || receivedPackets % 60 == 0) {
+                    updateStatus("Paket: " + receivedPackets + " • çizilen kare: " + renderedFrames, 0xFF71D9C0);
+                }
             } else throw new IOException("Bilinmeyen paket");
         }
         releaseDecoder();
@@ -338,7 +345,14 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             }
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             int out;
-            while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) decoder.releaseOutputBuffer(out, true);
+            while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) {
+                boolean hasImage = info.size > 0;
+                decoder.releaseOutputBuffer(out, true);
+                if (hasImage) {
+                    renderedFrames++;
+                    if (renderedFrames == 1) updateStatus("CANLI GÖRÜNTÜ GELDİ • ilk kare ekrana çizildi", 0xFF71D9C0);
+                }
+            }
         } catch (MediaCodec.CodecException e) {
             String detail = "CodecException • " + e.getDiagnosticInfo()
                     + " • kod=" + e.getErrorCode()
