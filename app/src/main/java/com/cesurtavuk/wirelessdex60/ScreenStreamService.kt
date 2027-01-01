@@ -64,8 +64,7 @@ class ScreenStreamService : Service() {
             require(host.isNotBlank()) { "Tablet IP adresi boş." }
             val resultCode = intent?.getIntExtra("resultCode", Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
             @Suppress("DEPRECATION")
-            val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("projectionData", Intent::class.java)
-                       else @Suppress("DEPRECATION") (intent?.getParcelableExtra("projectionData") as? Intent)
+            val data = intent?.getParcelableExtra<Intent>("projectionData")
             require(data != null && resultCode == Activity.RESULT_OK) { "Ekran yakalama izni alınamadı." }
             report("Tablet bağlantısı deneniyor: $host:5000")
             socket = Socket()
