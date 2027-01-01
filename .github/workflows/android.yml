@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug APKs
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -27,12 +27,19 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build APK
+      - name: Build APKs
         run: gradle --no-daemon assembleDebug
 
-      - name: Upload APK
+      - name: Upload Wireless DeX 60 APK
         uses: actions/upload-artifact@v4
         with:
           name: WirelessDeX60-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Miracast Receiver APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WirelessDeX60-Receiver-debug
+          path: receiver/build/outputs/apk/debug/receiver-debug.apk
           if-no-files-found: error
