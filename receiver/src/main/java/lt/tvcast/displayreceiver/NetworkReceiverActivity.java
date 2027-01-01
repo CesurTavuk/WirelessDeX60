@@ -91,6 +91,8 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         statusCard.setOrientation(LinearLayout.HORIZONTAL);
         statusDot = label("●", 16, 0xFFFFC266, true);
         status = label("Hazır • Alıcı henüz başlatılmadı", 13, 0xFFE6EDF8, true);
+        status.setMaxLines(5);
+        status.setMinLines(2);
         statusCard.addView(statusDot, lp(25, -2));
         statusCard.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout.LayoutParams statusParams = lp(-1, -2);
@@ -212,10 +214,10 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 while (running.get()) {
                     try (Socket client = server.accept()) {
                         client.setTcpNoDelay(true);
-                        updateStatus("Telefon bağlandı • görüntü bekleniyor", 0xFF71D9C0);
+                        updateStatus("Telefon bağlandı • veri başlığı bekleniyor", 0xFF71D9C0);
                         runSession(client);
                     } catch (Exception e) {
-                        if (running.get()) updateStatus("Bağlantı hatası: " + e.getMessage(), 0xFFFF8A8A);
+                        if (running.get()) updateStatus("RX HATASI • " + e.getClass().getSimpleName() + "\\n" + (e.getMessage() == null ? "Ayrıntı yok" : e.getMessage()), 0xFFFF8A8A);
                     }
                 }
             } catch (IOException e) {
@@ -241,12 +243,14 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 int c0len = in.readInt();
                 int c1len = in.readInt();
                 if (width < 1 || height < 1 || width > 3840 || height > 2160 || c0len < 0 || c0len > 65536 || c1len < 0 || c1len > 65536) throw new IOException("Geçersiz video başlığı");
+                updateStatus("Video başlığı alındı • " + width + "×" + height + "\\nKodlayıcı bilgisi okunuyor…", 0xFF71D9C0);
                 byte[] c0 = new byte[c0len];
                 byte[] c1 = new byte[c1len];
                 in.readFully(c0); in.readFully(c1);
                 long deadline = System.currentTimeMillis() + 5000;
                 while (surface == null && System.currentTimeMillis() < deadline) Thread.sleep(50);
-                if (surface == null) throw new IOException("Görüntü yüzeyi hazır değil");
+                if (surface == null) throw new IOException("Görüntü yüzeyi 5 saniyede hazır olmadı");
+                updateStatus("Video yüzeyi hazır • decoder kuruluyor…", 0xFF71D9C0);
                 releaseDecoder();
                 MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
                 if (c0len > 0) f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(c0));
@@ -256,6 +260,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 decoder.configure(f, surface, null, 0);
                 decoder.start();
                 configured = true;
+                updateStatus("Decoder hazır • ilk görüntü paketi bekleniyor", 0xFF71D9C0);
                 updateStatus("Canlı görüntü • " + width + " × " + height, 0xFF71D9C0);
             } else if (type == 1) {
                 long pts = in.readLong();
@@ -277,7 +282,8 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             int index = decoder.dequeueInputBuffer(10000);
             if (index >= 0) {
                 java.nio.ByteBuffer input = decoder.getInputBuffer(index);
-                if (input == null || bytes.length > input.capacity()) return;
+                if (input == null) { decoder.queueInputBuffer(index, 0, 0, pts, 0); return; }
+                if (bytes.length > input.capacity()) { decoder.queueInputBuffer(index, 0, 0, pts, 0); throw new IOException("Video paketi decoder tamponundan büyük: " + bytes.length); }
                 input.clear();
                 input.put(bytes);
                 decoder.queueInputBuffer(index, 0, bytes.length, pts, flags);
@@ -286,7 +292,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             int out;
             while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0) decoder.releaseOutputBuffer(out, true);
         } catch (Exception e) {
-            updateStatus("Görüntü çözme hatası: " + e.getMessage(), 0xFFFF8A8A);
+            updateStatus("GÖRÜNTÜ ÇÖZME HATASI • " + e.getClass().getSimpleName() + "\\n" + (e.getMessage() == null ? "Ayrıntı yok" : e.getMessage()), 0xFFFF8A8A);
         }
     }
 
