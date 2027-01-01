@@ -10,10 +10,14 @@ import android.provider.Settings
 import android.widget.*
 import android.graphics.Color
 import android.view.Gravity
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Spinner
 
 class MainActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var status: TextView
+    private lateinit var quality: Spinner
     private val requestCapture = 71
     private val handler = Handler(Looper.getMainLooper())
     private val statusPoll = object : Runnable {
@@ -51,6 +55,12 @@ class MainActivity : Activity() {
             }
         }
         root.addView(settings, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 })
+
+        quality = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("1080p • 60 FPS", "720p • 60 FPS"))
+            setSelection(0)
+        }
+        root.addView(quality, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
 
         address = EditText(this).apply {
             hint = "Tablet IP adresi (ör. 192.168.68.100)"
@@ -107,6 +117,9 @@ class MainActivity : Activity() {
             putExtra("resultCode", resultCode)
             putExtra("projectionData", data)
             putExtra("host", address.text.toString().trim())
+            putExtra("width", if (quality.selectedItemPosition == 0) 1920 else 1280)
+            putExtra("height", if (quality.selectedItemPosition == 0) 1080 else 720)
+            putExtra("fps", 60)
         }
         startForegroundService(service)
         status.text = "Bağlanıyor: ${address.text.toString().trim()}:5000"
