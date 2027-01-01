@@ -11,6 +11,8 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
 import android.view.Surface
 import java.io.DataOutputStream
 import java.net.Socket
@@ -61,6 +63,7 @@ class ScreenStreamService : Service() {
             if (data == null || resultCode != Activity.RESULT_OK) return
             val manager = getSystemService(MediaProjectionManager::class.java)
             projection = manager.getMediaProjection(resultCode, data)
+            projection!!.registerCallback(object : MediaProjection.Callback() {}, Handler(Looper.getMainLooper()))
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, 5_000_000)
