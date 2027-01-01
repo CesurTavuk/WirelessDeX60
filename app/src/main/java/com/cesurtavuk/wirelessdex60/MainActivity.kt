@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.*
 import android.graphics.Color
@@ -13,6 +15,17 @@ class MainActivity : Activity() {
     private lateinit var address: EditText
     private lateinit var status: TextView
     private val requestCapture = 71
+    private val handler = Handler(Looper.getMainLooper())
+    private val statusPoll = object : Runnable {
+        override fun run() {
+            if (::status.isInitialized) {
+                val prefs = getSharedPreferences("rx_stream", MODE_PRIVATE)
+                val message = prefs.getString("status", null)
+                if (!message.isNullOrBlank()) status.text = message
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,7 +42,7 @@ class MainActivity : Activity() {
 
         val adbTitle = text("ADB HAZIRLIĞI", 17f)
         root.addView(adbTitle, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 26 })
-        root.addView(text("USB hata ayıklama veya Kablosuz hata ayıklama ayarlarını aç. Eşleştirme/izin işlemini Android sistem ekranında tamamla.", 13f, 0xFFB4C2D8.toInt()))
+        root.addView(text("USB veya Kablosuz hata ayıklama ayarlarını açabilirsin. Görüntü aktarımı aynı Wi-Fi ağı üzerinden yapılır.", 13f, 0xFFB4C2D8.toInt()))
         val settings = Button(this).apply {
             text = "GELİŞTİRİCİ SEÇENEKLERİNİ AÇ"
             setOnClickListener {
@@ -40,41 +53,62 @@ class MainActivity : Activity() {
         root.addView(settings, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 10 })
 
         address = EditText(this).apply {
-            hint = "Tablet IP adresi (ör. 192.168.1.20)"
+            hint = "Tablet IP adresi (ör. 192.168.68.100)"
             setSingleLine(true)
             setTextColor(Color.WHITE)
             setHintTextColor(0xFF8B9AB3.toInt())
+            setText(getPreferences(MODE_PRIVATE).getString("tablet_ip", ""))
         }
         root.addView(address, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 18 })
         val start = Button(this).apply {
             text = "EKRAN PAYLAŞIMINI BAŞLAT"
             setOnClickListener {
-                if (address.text.toString().trim().isEmpty()) {
-                    address.error = "Önce tabletin aktarım IP adresini gir"
+                val host = address.text.toString().trim()
+                if (host.isEmpty()) {
+                    address.error = "Önce tabletin IP adresini gir"
                     return@setOnClickListener
                 }
+                getPreferences(MODE_PRIVATE).edit().putString("tablet_ip", host).apply()
+                getSharedPreferences("rx_stream", MODE_PRIVATE).edit()
+                    .putString("status", "İzin bekleniyor…").apply()
                 val manager = getSystemService(MediaProjectionManager::class.java)
                 startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
             }
         }
         root.addView(start, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 12 })
-        root.addView(text("Bilgi: ADB hata ayıklama cihazı eşleştirmek/yönetmek içindir. Video akışı ayrı, şifreli ağ aktarımı üzerinden kurulmalıdır. USB hata ayıklama tek başına USB kablosunu görüntü kablosuna dönüştürmez.", 12f, 0xFFFFC36B.toInt()),
+        root.addView(text("Tablet RX uygulamasında 'Dinleniyor' yazmalı. Telefon ve tablet aynı Wi-Fi ağında olmalı.", 12f, 0xFFFFC36B.toInt()),
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = 20 })
         status = text("Hazır • Önce tablette RX alıcısını başlat", 13f, 0xFF70E0C0.toInt())
         root.addView(status, LinearLayout.LayoutParams(-1, -2).apply { topMargin = 14 })
         setContentView(root)
     }
 
+    override fun onResume() {
+        super.onResume()
+        handler.removeCallbacks(statusPoll)
+        handler.post(statusPoll)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(statusPoll)
+        super.onPause()
+    }
+
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != requestCapture || resultCode != RESULT_OK || data == null) return
+        if (requestCode != requestCapture) return
+        if (resultCode != RESULT_OK || data == null) {
+            getSharedPreferences("rx_stream", MODE_PRIVATE).edit()
+                .putString("status", "Ekran yakalama izni verilmedi. Tekrar dene.").apply()
+            return
+        }
         val service = Intent(this, ScreenStreamService::class.java).apply {
             putExtra("resultCode", resultCode)
             putExtra("projectionData", data)
             putExtra("host", address.text.toString().trim())
         }
         startForegroundService(service)
-        status.text = "Ekran aktarımı başlatılıyor…"
+        status.text = "Bağlanıyor: ${address.text.toString().trim()}:5000"
     }
 }
