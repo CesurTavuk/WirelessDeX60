@@ -17,7 +17,6 @@ import android.net.wifi.p2p.WifiP2pInfo;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Bundle;
 import android.os.Build;
-import android.os.Build;
 import android.os.Handler;
 import android.util.Log;
 import android.view.Gravity;
@@ -569,8 +568,7 @@ public class MainActivity extends Activity {
         }
         if (channel == null) channel = p2p.initialize(this, getMainLooper(), null);
         try {
-            // a group left over from an earlier run would keep its old channel: start clean
-            p2p.removeGroup(channel, null);
+            handler.removeCallbacks(rediscover);
             p2p.requestDeviceInfo(channel, new WifiP2pManager.DeviceInfoListener() {
                 @Override public void onDeviceInfoAvailable(WifiP2pDevice d) {
                     if (d != null && d.deviceName != null && !d.deviceName.isEmpty()) {
@@ -579,15 +577,14 @@ public class MainActivity extends Activity {
                     }
                 }
             });
-            p2p.discoverPeers(channel, new WifiP2pManager.ActionListener() {
-                @Override public void onSuccess() {
-                    refresh();
-                    // Android ends a search after about two minutes: start it again while we wait
-                    handler.removeCallbacks(rediscover);
-                    handler.postDelayed(rediscover, 60000);
-                }
+
+            // A receiver must be available for an incoming P2P invitation. Merely calling
+            // discoverPeers() makes this tablet a scanner, not a display receiver.
+            p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() { beginReceiverMode(); }
                 @Override public void onFailure(int reason) {
-                    Toast.makeText(MainActivity.this, getString(R.string.failed, reason), Toast.LENGTH_LONG).show();
+                    // A missing old group is harmless; continue with receiver setup.
+                    beginReceiverMode();
                 }
             });
         } catch (SecurityException e) {
@@ -595,6 +592,71 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    /**
+     * Advertise a persistent listening state and create this tablet's Wi-Fi Direct group.
+     * The phone can then join the tablet-owned group; once it does, onGroup() starts RTSP.
+     */
+    private void beginReceiverMode() {
+        if (!wanted || channel == null) return;
+        try {
+            p2p.startListening(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() { createReceiverGroup(); }
+                @Override public void onFailure(int reason) {
+                    // Some vendor Wi-Fi stacks do not implement explicit listen mode.
+                    // Still try creating the group, which can independently become discoverable.
+                    note("startListening failed: " + reason + "; trying createGroup");
+                    createReceiverGroup();
+                }
+            });
+        } catch (SecurityException e) {
+            note("startListening permission denied; trying createGroup");
+            createReceiverGroup();
+        }
+    }
+
+    private void createReceiverGroup() {
+        if (!wanted || channel == null) return;
+        try {
+            p2p.createGroup(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() {
+                    note("receiver Wi-Fi Direct group created; waiting for phone");
+                    refresh();
+                    onGroup();
+                }
+                @Override public void onFailure(int reason) {
+                    note("createGroup failed: " + reason + "; falling back to peer discovery");
+                    Toast.makeText(MainActivity.this,
+                            "Alıcı grubu açılamadı (" + reason + "). Cihaz araması deneniyor.",
+                            Toast.LENGTH_LONG).show();
+                    discoverFallback();
+                }
+            });
+        } catch (SecurityException e) {
+            note("createGroup permission denied");
+            discoverFallback();
+        }
+    }
+
+    private void discoverFallback() {
+        if (!wanted || channel == null) return;
+        try {
+            p2p.discoverPeers(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() {
+                    refresh();
+                    handler.removeCallbacks(rediscover);
+                    handler.postDelayed(rediscover, 60000);
+                }
+                @Override public void onFailure(int reason) {
+                    note("peer discovery failed: " + reason);
+                    Toast.makeText(MainActivity.this,
+                            getString(R.string.failed, reason), Toast.LENGTH_LONG).show();
+                }
+            });
+        } catch (SecurityException e) {
+            Toast.makeText(this, R.string.no_permission, Toast.LENGTH_LONG).show();
+        }
+    }
 
     private void release() {
         if (channel == null) return;
