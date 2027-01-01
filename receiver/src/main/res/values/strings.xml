@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Wireless DeX 60 Receiver</string>
+    <string name="app_name">Wireless DeX 60 • BlackScreen Fix</string>
     <string name="subtitle">Show your phone, Samsung DeX or any Miracast screen on this tablet</string>
     <string name="status_off">Press Start to wait for your phone</string>
     <string name="status_wait">Ready, waiting for your phone</string>
