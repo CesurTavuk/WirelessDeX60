@@ -29,6 +29,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
     private MediaCodec decoder;
     private Surface surface;
     private Thread serverThread;
+    private volatile ServerSocket activeServer;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -88,6 +89,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
         status.setText("Dinleniyor • " + localAddresses() + " • TCP " + PORT);
         serverThread = new Thread(() -> {
             try (ServerSocket server = new ServerSocket(PORT)) {
+                activeServer = server;
                 server.setReuseAddress(true);
                 while (running.get()) {
                     try (Socket client = server.accept()) {
@@ -100,6 +102,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
             } catch (IOException e) {
                 updateStatus("Sunucu açılamadı: " + e.getMessage());
             } finally {
+                activeServer = null;
                 running.set(false);
             }
         }, "rx-network-server");
@@ -122,6 +125,9 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
                 byte[] c0 = new byte[c0len];
                 byte[] c1 = new byte[c1len];
                 in.readFully(c0); in.readFully(c1);
+                long surfaceDeadline = System.currentTimeMillis() + 5000;
+                while (surface == null && System.currentTimeMillis() < surfaceDeadline) Thread.sleep(50);
+                if (surface == null) throw new IOException("Görüntü yüzeyi hazır değil");
                 releaseDecoder();
                 MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
                 if (c0len > 0) f.setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(c0));
@@ -173,7 +179,7 @@ public class NetworkReceiverActivity extends Activity implements SurfaceHolder.C
     }
 
     private void updateStatus(String value) { runOnUiThread(() -> status.setText(value)); }
-    private void stopServer() { running.set(false); try { if (serverThread != null) serverThread.interrupt(); } catch (Exception ignored) { } releaseDecoder(); updateStatus("Durduruldu"); }
+    private void stopServer() { running.set(false); try { if (activeServer != null) activeServer.close(); } catch (Exception ignored) { } try { if (serverThread != null) serverThread.interrupt(); } catch (Exception ignored) { } releaseDecoder(); updateStatus("Durduruldu"); }
     @Override public void surfaceCreated(SurfaceHolder holder) { surface = holder.getSurface(); }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
     @Override public void surfaceDestroyed(SurfaceHolder holder) { surface = null; releaseDecoder(); }
